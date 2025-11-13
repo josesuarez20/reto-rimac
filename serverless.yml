@@ -1,0 +1,229 @@
+service: reto-rimac
+frameworkVersion: '3'
+
+plugins:
+  - serverless-esbuild
+  - serverless-offline
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: us-east-1
+  stage: dev
+  memorySize: 128
+  timeout: 10
+
+  environment:
+    AWS_NODEJS_CONNECTION_REUSE_ENABLED: '1'
+    #DYNAMODB
+    TABLE_APPOINTMENTS: RimacAppointmentsTable
+    #SNS
+    TOPIC_PE: arn:aws:sns:${self:provider.region}:${aws:accountId}:RimacTopicPE
+    TOPIC_CL: arn:aws:sns:${self:provider.region}:${aws:accountId}:RimacTopicCL
+    #RDS
+    RDS_HOST: rds-endpoint
+    RDS_PORT: port
+    RDS_USERNAME: username
+    RDS_PASSWORD: password
+    RDS_DATABASE: database
+
+  iamRoleStatements:
+    #dynamodb permissions
+    - Effect: Allow
+      Action:
+        - dynamodb:PutItem
+        - dynamodb:GetItem
+        - dynamodb:UpdateItem
+        - dynamodb:Query
+        - dynamodb:Scan
+      Resource:
+        - arn:aws:dynamodb:${self:provider.region}:${aws:accountId}:table/RimacAppointmentsTable
+    # sns permissions
+    - Effect: Allow
+      Action:
+        - sns:Publish
+      Resource:
+        - arn:aws:sns:${self:provider.region}:${aws:accountId}:RimacTopicPE
+        - arn:aws:sns:${self:provider.region}:${aws:accountId}:RimacTopicCL
+
+    # sqs permissions
+    - Effect: Allow
+      Action:
+        - sqs:SendMessage
+        - sqs:ReceiveMessage
+        - sqs:DeleteMessage
+        - sqs:GetQueueAttributes
+      Resource:
+        - arn:aws:sqs:${self:provider.region}:${aws:accountId}:SQS_PE
+        - arn:aws:sqs:${self:provider.region}:${aws:accountId}:SQS_CL
+        - arn:aws:sqs:${self:provider.region}:${aws:accountId}:SQS_CONFIRMATION
+    # eventbridge permissions
+    - Effect: Allow
+      Action:
+        - events:PutEvents
+      Resource: "*"
+
+functions:
+  # lambda 1 crea y consulta appointment
+  apiLambda:
+    handler: src/lambdas/api-lambda.handler
+    timeout: 15
+    memorySize: 256
+    events:
+      - httpApi: 
+          method: POST
+          path: /appointments
+      - httpApi: 
+          method: GET
+          path: /appointments/{insuredId}
+
+  # lambda 2 appointment_pe
+  appointmentPe:
+    handler: src/lambdas/appointmentPe.handler
+    timeout: 15
+    memorySize: 256
+    events:
+      - sqs:
+          arn:
+            Fn::GetAtt:
+              - SqsPe
+              - Arn
+          batchSize: 5
+  # lambda 3 appointment_cl
+  appointmentCl:
+    handler: src/lambdas/appointmentCl.handler
+    timeout: 15
+    memorySize: 256
+    events:
+      - sqs:
+          arn:
+            Fn::GetAtt:
+              - SqsCl
+              - Arn
+          batchSize: 5
+  
+  # lambda 4 update confirmation dynamodb
+  appointmentStatusUpdate:
+    handler: src/lambdas/appointmentStatusUpdate.handler
+    timeout: 15
+    memorySize: 256
+    events:
+      - sqs:
+          arn:
+            Fn::GetAtt:
+              - SqsConfirmation
+              - Arn
+          batchSize: 5
+
+#resources
+resources:
+  Resources:
+  # DynamoDB Table
+    RimacAppointments:
+      Type: "AWS::DynamoDB::Table"
+      Properties:
+        TableName: RimacAppointmentsTable
+        AttributeDefinitions:
+          - AttributeName: insuredId
+            AttributeType: S
+          - AttributeName: id
+            AttributeType: S
+        KeySchema:
+          - AttributeName: insuredId
+            KeyType: HASH
+          - AttributeName: id
+            KeyType: RANGE
+        BillingMode: PAY_PER_REQUEST
+  #SNS topics
+    RimacTopicPE:
+      Type: "AWS::SNS::Topic"
+      Properties:
+        TopicName: RimacTopicPE
+
+    RimacTopicCL:
+      Type: "AWS::SNS::Topic"
+      Properties:
+        TopicName: RimacTopicCL
+  #SQS queues
+    SqsPe:
+      Type: "AWS::SQS::Queue"
+      Properties:
+        QueueName: SQS_PE
+
+    SqsCl:
+      Type: "AWS::SQS::Queue"
+      Properties:
+        QueueName: SQS_CL
+
+    SqsConfirmation:
+      Type: "AWS::SQS::Queue"
+      Properties:
+        QueueName: SQS_CONFIRMATION
+  #SNS-  SQS PE subscription
+    SnsSqsSubscriptionPE:
+      Type: "AWS::SNS::Subscription"
+      Properties:
+        TopicArn: arn:aws:sns:${self:provider.region}:${aws:accountId}:RimacTopicPE
+        Protocol: sqs
+        Endpoint:
+          Fn::GetAtt:
+            - SqsPe
+            - Arn
+  #SNS-  SQS CL subscription
+    SnsSqsSubscriptionCL:
+      Type: "AWS::SNS::Subscription"
+      Properties:
+        TopicArn: arn:aws:sns:${self:provider.region}:${aws:accountId}:RimacTopicCL
+        Protocol: sqs
+        Endpoint:
+          Fn::GetAtt:
+            - SqsCl
+            - Arn
+  #eventbridge CONFIRMATION subscription
+    AppointmentProcessedRule:
+      Type: "AWS::Events::Rule"
+      Properties:
+        Name: appointment-processed-rule
+        EventBusName: default
+        EventPattern:
+          source:
+            - "appointment.pe"
+            - "appointment.cl"
+          detail-type:
+            - "AppointmentProcessed"
+        Targets:
+          - Arn:
+              Fn::GetAtt:
+                - SqsConfirmation
+                - Arn
+            Id: "SQS_CONFIRMATION_Target"
+    # permissions for EventBridge to send events to SQS
+    SqsConfirmationPolicy:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        Queues:
+          - !Ref SqsConfirmation
+        PolicyDocument:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: events.amazonaws.com
+              Action: sqs:SendMessage
+              Resource: !GetAtt SqsConfirmation.Arn
+#build settings
+custom:
+  esbuild:
+    bundle: true
+    minify: false
+    target: 'node18'
+    platform: 'node'
+    sourcemap: true
+    keepNames: true
+    external:
+      - '@nestjs/microservices'
+      - '@nestjs/websockets'
+      - 'class-validator'
+      - 'class-transformer'
+    define:
+      require.resolve: 'undefined'

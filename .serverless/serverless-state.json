@@ -1,0 +1,1381 @@
+{
+  "service": {
+    "service": "reto-rimac",
+    "serviceObject": {
+      "name": "reto-rimac"
+    },
+    "provider": {
+      "name": "aws",
+      "runtime": "nodejs18.x",
+      "region": "us-east-1",
+      "stage": "dev",
+      "memorySize": 128,
+      "timeout": 10,
+      "environment": {
+        "AWS_NODEJS_CONNECTION_REUSE_ENABLED": "1",
+        "TABLE_APPOINTMENTS": "RimacAppointmentsTable",
+        "TOPIC_PE": "arn:aws:sns:us-east-1:769511534829:RimacTopicPE",
+        "TOPIC_CL": "arn:aws:sns:us-east-1:769511534829:RimacTopicCL",
+        "RDS_HOST": "rds-endpoint",
+        "RDS_PORT": "port",
+        "RDS_USERNAME": "username",
+        "RDS_PASSWORD": "password",
+        "RDS_DATABASE": "database"
+      },
+      "iamRoleStatements": [
+        {
+          "Effect": "Allow",
+          "Action": [
+            "dynamodb:PutItem",
+            "dynamodb:GetItem",
+            "dynamodb:UpdateItem",
+            "dynamodb:Query",
+            "dynamodb:Scan"
+          ],
+          "Resource": "arn:aws:dynamodb:us-east-1:769511534829:table/RimacAppointmentsTable"
+        },
+        {
+          "Effect": "Allow",
+          "Action": [
+            "sns:Publish"
+          ],
+          "Resource": [
+            "arn:aws:sns:us-east-1:769511534829:RimacTopicPE",
+            "arn:aws:sns:us-east-1:769511534829:RimacTopicCL"
+          ]
+        },
+        {
+          "Effect": "Allow",
+          "Action": [
+            "sqs:SendMessage",
+            "sqs:ReceiveMessage",
+            "sqs:DeleteMessage",
+            "sqs:GetQueueAttributes"
+          ],
+          "Resource": [
+            "arn:aws:sqs:us-east-1:769511534829:SQS_PE",
+            "arn:aws:sqs:us-east-1:769511534829:SQS_CL",
+            "arn:aws:sqs:us-east-1:769511534829:SQS_CONFIRMATION"
+          ]
+        },
+        {
+          "Effect": "Allow",
+          "Action": [
+            "events:PutEvents"
+          ],
+          "Resource": "*"
+        }
+      ],
+      "versionFunctions": true,
+      "compiledCloudFormationTemplate": {
+        "AWSTemplateFormatVersion": "2010-09-09",
+        "Description": "The AWS CloudFormation template for this Serverless application",
+        "Resources": {
+          "ServerlessDeploymentBucket": {
+            "Type": "AWS::S3::Bucket",
+            "Properties": {
+              "BucketEncryption": {
+                "ServerSideEncryptionConfiguration": [
+                  {
+                    "ServerSideEncryptionByDefault": {
+                      "SSEAlgorithm": "AES256"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ServerlessDeploymentBucketPolicy": {
+            "Type": "AWS::S3::BucketPolicy",
+            "Properties": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket"
+              },
+              "PolicyDocument": {
+                "Statement": [
+                  {
+                    "Action": "s3:*",
+                    "Effect": "Deny",
+                    "Principal": "*",
+                    "Resource": [
+                      {
+                        "Fn::Join": [
+                          "",
+                          [
+                            "arn:",
+                            {
+                              "Ref": "AWS::Partition"
+                            },
+                            ":s3:::",
+                            {
+                              "Ref": "ServerlessDeploymentBucket"
+                            },
+                            "/*"
+                          ]
+                        ]
+                      },
+                      {
+                        "Fn::Join": [
+                          "",
+                          [
+                            "arn:",
+                            {
+                              "Ref": "AWS::Partition"
+                            },
+                            ":s3:::",
+                            {
+                              "Ref": "ServerlessDeploymentBucket"
+                            }
+                          ]
+                        ]
+                      }
+                    ],
+                    "Condition": {
+                      "Bool": {
+                        "aws:SecureTransport": false
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ApiLambdaLogGroup": {
+            "Type": "AWS::Logs::LogGroup",
+            "Properties": {
+              "LogGroupName": "/aws/lambda/reto-rimac-dev-apiLambda"
+            }
+          },
+          "AppointmentPeLogGroup": {
+            "Type": "AWS::Logs::LogGroup",
+            "Properties": {
+              "LogGroupName": "/aws/lambda/reto-rimac-dev-appointmentPe"
+            }
+          },
+          "AppointmentClLogGroup": {
+            "Type": "AWS::Logs::LogGroup",
+            "Properties": {
+              "LogGroupName": "/aws/lambda/reto-rimac-dev-appointmentCl"
+            }
+          },
+          "AppointmentStatusUpdateLogGroup": {
+            "Type": "AWS::Logs::LogGroup",
+            "Properties": {
+              "LogGroupName": "/aws/lambda/reto-rimac-dev-appointmentStatusUpdate"
+            }
+          },
+          "IamRoleLambdaExecution": {
+            "Type": "AWS::IAM::Role",
+            "Properties": {
+              "AssumeRolePolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                  {
+                    "Effect": "Allow",
+                    "Principal": {
+                      "Service": [
+                        "lambda.amazonaws.com"
+                      ]
+                    },
+                    "Action": [
+                      "sts:AssumeRole"
+                    ]
+                  }
+                ]
+              },
+              "Policies": [
+                {
+                  "PolicyName": {
+                    "Fn::Join": [
+                      "-",
+                      [
+                        "reto-rimac",
+                        "dev",
+                        "lambda"
+                      ]
+                    ]
+                  },
+                  "PolicyDocument": {
+                    "Version": "2012-10-17",
+                    "Statement": [
+                      {
+                        "Effect": "Allow",
+                        "Action": [
+                          "logs:CreateLogStream",
+                          "logs:CreateLogGroup",
+                          "logs:TagResource"
+                        ],
+                        "Resource": [
+                          {
+                            "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/reto-rimac-dev*:*"
+                          }
+                        ]
+                      },
+                      {
+                        "Effect": "Allow",
+                        "Action": [
+                          "logs:PutLogEvents"
+                        ],
+                        "Resource": [
+                          {
+                            "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/reto-rimac-dev*:*:*"
+                          }
+                        ]
+                      },
+                      {
+                        "$ref": "$[\"service\"][\"provider\"][\"iamRoleStatements\"][0]"
+                      },
+                      {
+                        "$ref": "$[\"service\"][\"provider\"][\"iamRoleStatements\"][1]"
+                      },
+                      {
+                        "$ref": "$[\"service\"][\"provider\"][\"iamRoleStatements\"][2]"
+                      },
+                      {
+                        "$ref": "$[\"service\"][\"provider\"][\"iamRoleStatements\"][3]"
+                      },
+                      {
+                        "Effect": "Allow",
+                        "Action": [
+                          "sqs:ReceiveMessage",
+                          "sqs:DeleteMessage",
+                          "sqs:GetQueueAttributes"
+                        ],
+                        "Resource": [
+                          {
+                            "Fn::GetAtt": [
+                              "SqsPe",
+                              "Arn"
+                            ]
+                          },
+                          {
+                            "Fn::GetAtt": [
+                              "SqsCl",
+                              "Arn"
+                            ]
+                          },
+                          {
+                            "Fn::GetAtt": [
+                              "SqsConfirmation",
+                              "Arn"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "Path": "/",
+              "RoleName": {
+                "Fn::Join": [
+                  "-",
+                  [
+                    "reto-rimac",
+                    "dev",
+                    {
+                      "Ref": "AWS::Region"
+                    },
+                    "lambdaRole"
+                  ]
+                ]
+              }
+            }
+          },
+          "ApiLambdaLambdaFunction": {
+            "Type": "AWS::Lambda::Function",
+            "Properties": {
+              "Code": {
+                "S3Bucket": {
+                  "Ref": "ServerlessDeploymentBucket"
+                },
+                "S3Key": "serverless/reto-rimac/dev/1763071838163-2025-11-13T22:10:38.163Z/reto-rimac.zip"
+              },
+              "Handler": "src/lambdas/api-lambda.handler",
+              "Runtime": "nodejs18.x",
+              "FunctionName": "reto-rimac-dev-apiLambda",
+              "MemorySize": 256,
+              "Timeout": 15,
+              "Environment": {
+                "Variables": {
+                  "AWS_NODEJS_CONNECTION_REUSE_ENABLED": "1",
+                  "TABLE_APPOINTMENTS": "RimacAppointmentsTable",
+                  "TOPIC_PE": "arn:aws:sns:us-east-1:769511534829:RimacTopicPE",
+                  "TOPIC_CL": "arn:aws:sns:us-east-1:769511534829:RimacTopicCL",
+                  "RDS_HOST": "rds-endpoint",
+                  "RDS_PORT": "port",
+                  "RDS_USERNAME": "username",
+                  "RDS_PASSWORD": "password",
+                  "RDS_DATABASE": "database"
+                }
+              },
+              "Role": {
+                "Fn::GetAtt": [
+                  "IamRoleLambdaExecution",
+                  "Arn"
+                ]
+              }
+            },
+            "DependsOn": [
+              "ApiLambdaLogGroup"
+            ]
+          },
+          "AppointmentPeLambdaFunction": {
+            "Type": "AWS::Lambda::Function",
+            "Properties": {
+              "Code": {
+                "S3Bucket": {
+                  "Ref": "ServerlessDeploymentBucket"
+                },
+                "S3Key": "serverless/reto-rimac/dev/1763071838163-2025-11-13T22:10:38.163Z/reto-rimac.zip"
+              },
+              "Handler": "src/lambdas/appointmentPe.handler",
+              "Runtime": "nodejs18.x",
+              "FunctionName": "reto-rimac-dev-appointmentPe",
+              "MemorySize": 256,
+              "Timeout": 15,
+              "Environment": {
+                "Variables": {
+                  "AWS_NODEJS_CONNECTION_REUSE_ENABLED": "1",
+                  "TABLE_APPOINTMENTS": "RimacAppointmentsTable",
+                  "TOPIC_PE": "arn:aws:sns:us-east-1:769511534829:RimacTopicPE",
+                  "TOPIC_CL": "arn:aws:sns:us-east-1:769511534829:RimacTopicCL",
+                  "RDS_HOST": "rds-endpoint",
+                  "RDS_PORT": "port",
+                  "RDS_USERNAME": "username",
+                  "RDS_PASSWORD": "password",
+                  "RDS_DATABASE": "database"
+                }
+              },
+              "Role": {
+                "Fn::GetAtt": [
+                  "IamRoleLambdaExecution",
+                  "Arn"
+                ]
+              }
+            },
+            "DependsOn": [
+              "AppointmentPeLogGroup"
+            ]
+          },
+          "AppointmentClLambdaFunction": {
+            "Type": "AWS::Lambda::Function",
+            "Properties": {
+              "Code": {
+                "S3Bucket": {
+                  "Ref": "ServerlessDeploymentBucket"
+                },
+                "S3Key": "serverless/reto-rimac/dev/1763071838163-2025-11-13T22:10:38.163Z/reto-rimac.zip"
+              },
+              "Handler": "src/lambdas/appointmentCl.handler",
+              "Runtime": "nodejs18.x",
+              "FunctionName": "reto-rimac-dev-appointmentCl",
+              "MemorySize": 256,
+              "Timeout": 15,
+              "Environment": {
+                "Variables": {
+                  "AWS_NODEJS_CONNECTION_REUSE_ENABLED": "1",
+                  "TABLE_APPOINTMENTS": "RimacAppointmentsTable",
+                  "TOPIC_PE": "arn:aws:sns:us-east-1:769511534829:RimacTopicPE",
+                  "TOPIC_CL": "arn:aws:sns:us-east-1:769511534829:RimacTopicCL",
+                  "RDS_HOST": "rds-endpoint",
+                  "RDS_PORT": "port",
+                  "RDS_USERNAME": "username",
+                  "RDS_PASSWORD": "password",
+                  "RDS_DATABASE": "database"
+                }
+              },
+              "Role": {
+                "Fn::GetAtt": [
+                  "IamRoleLambdaExecution",
+                  "Arn"
+                ]
+              }
+            },
+            "DependsOn": [
+              "AppointmentClLogGroup"
+            ]
+          },
+          "AppointmentStatusUpdateLambdaFunction": {
+            "Type": "AWS::Lambda::Function",
+            "Properties": {
+              "Code": {
+                "S3Bucket": {
+                  "Ref": "ServerlessDeploymentBucket"
+                },
+                "S3Key": "serverless/reto-rimac/dev/1763071838163-2025-11-13T22:10:38.163Z/reto-rimac.zip"
+              },
+              "Handler": "src/lambdas/appointmentStatusUpdate.handler",
+              "Runtime": "nodejs18.x",
+              "FunctionName": "reto-rimac-dev-appointmentStatusUpdate",
+              "MemorySize": 256,
+              "Timeout": 15,
+              "Environment": {
+                "Variables": {
+                  "AWS_NODEJS_CONNECTION_REUSE_ENABLED": "1",
+                  "TABLE_APPOINTMENTS": "RimacAppointmentsTable",
+                  "TOPIC_PE": "arn:aws:sns:us-east-1:769511534829:RimacTopicPE",
+                  "TOPIC_CL": "arn:aws:sns:us-east-1:769511534829:RimacTopicCL",
+                  "RDS_HOST": "rds-endpoint",
+                  "RDS_PORT": "port",
+                  "RDS_USERNAME": "username",
+                  "RDS_PASSWORD": "password",
+                  "RDS_DATABASE": "database"
+                }
+              },
+              "Role": {
+                "Fn::GetAtt": [
+                  "IamRoleLambdaExecution",
+                  "Arn"
+                ]
+              }
+            },
+            "DependsOn": [
+              "AppointmentStatusUpdateLogGroup"
+            ]
+          },
+          "ApiLambdaLambdaVersionfxT2JZhdTP4uyqfAuPSgTUdydsJYYF1cejcePWtcbsA": {
+            "Type": "AWS::Lambda::Version",
+            "DeletionPolicy": "Retain",
+            "Properties": {
+              "FunctionName": {
+                "Ref": "ApiLambdaLambdaFunction"
+              },
+              "CodeSha256": "t/IoeO5J9PvBldOp6xQInLTpg1YP2tey7zo3hrCG/w8="
+            }
+          },
+          "AppointmentPeLambdaVersionx48yfJHIQqOfIvIAHlLJwt8l61WCVgIpqsEDu8ZgH7A": {
+            "Type": "AWS::Lambda::Version",
+            "DeletionPolicy": "Retain",
+            "Properties": {
+              "FunctionName": {
+                "Ref": "AppointmentPeLambdaFunction"
+              },
+              "CodeSha256": "t/IoeO5J9PvBldOp6xQInLTpg1YP2tey7zo3hrCG/w8="
+            }
+          },
+          "AppointmentClLambdaVersiont1xeDX4jaTmiLlXweQDzvLaxbeByaEdCRzSm6zew4": {
+            "Type": "AWS::Lambda::Version",
+            "DeletionPolicy": "Retain",
+            "Properties": {
+              "FunctionName": {
+                "Ref": "AppointmentClLambdaFunction"
+              },
+              "CodeSha256": "t/IoeO5J9PvBldOp6xQInLTpg1YP2tey7zo3hrCG/w8="
+            }
+          },
+          "AppointmentStatusUpdateLambdaVersion9MCDeYh92Qsbp7KDCYCQm3aQMBs9RDBtgYrOO3RTAyk": {
+            "Type": "AWS::Lambda::Version",
+            "DeletionPolicy": "Retain",
+            "Properties": {
+              "FunctionName": {
+                "Ref": "AppointmentStatusUpdateLambdaFunction"
+              },
+              "CodeSha256": "t/IoeO5J9PvBldOp6xQInLTpg1YP2tey7zo3hrCG/w8="
+            }
+          },
+          "AppointmentPeEventSourceMappingSQSSqsPe": {
+            "Type": "AWS::Lambda::EventSourceMapping",
+            "DependsOn": [
+              "IamRoleLambdaExecution"
+            ],
+            "Properties": {
+              "BatchSize": 5,
+              "EventSourceArn": {
+                "Fn::GetAtt": [
+                  "SqsPe",
+                  "Arn"
+                ]
+              },
+              "FunctionName": {
+                "Fn::GetAtt": [
+                  "AppointmentPeLambdaFunction",
+                  "Arn"
+                ]
+              },
+              "Enabled": true
+            }
+          },
+          "AppointmentClEventSourceMappingSQSSqsCl": {
+            "Type": "AWS::Lambda::EventSourceMapping",
+            "DependsOn": [
+              "IamRoleLambdaExecution"
+            ],
+            "Properties": {
+              "BatchSize": 5,
+              "EventSourceArn": {
+                "Fn::GetAtt": [
+                  "SqsCl",
+                  "Arn"
+                ]
+              },
+              "FunctionName": {
+                "Fn::GetAtt": [
+                  "AppointmentClLambdaFunction",
+                  "Arn"
+                ]
+              },
+              "Enabled": true
+            }
+          },
+          "AppointmentStatusUpdateEventSourceMappingSQSSqsConfirmation": {
+            "Type": "AWS::Lambda::EventSourceMapping",
+            "DependsOn": [
+              "IamRoleLambdaExecution"
+            ],
+            "Properties": {
+              "BatchSize": 5,
+              "EventSourceArn": {
+                "Fn::GetAtt": [
+                  "SqsConfirmation",
+                  "Arn"
+                ]
+              },
+              "FunctionName": {
+                "Fn::GetAtt": [
+                  "AppointmentStatusUpdateLambdaFunction",
+                  "Arn"
+                ]
+              },
+              "Enabled": true
+            }
+          },
+          "HttpApi": {
+            "Type": "AWS::ApiGatewayV2::Api",
+            "Properties": {
+              "Name": "dev-reto-rimac",
+              "ProtocolType": "HTTP"
+            }
+          },
+          "HttpApiStage": {
+            "Type": "AWS::ApiGatewayV2::Stage",
+            "Properties": {
+              "ApiId": {
+                "Ref": "HttpApi"
+              },
+              "StageName": "$default",
+              "AutoDeploy": true,
+              "DefaultRouteSettings": {
+                "DetailedMetricsEnabled": false
+              }
+            }
+          },
+          "ApiLambdaLambdaPermissionHttpApi": {
+            "Type": "AWS::Lambda::Permission",
+            "Properties": {
+              "FunctionName": {
+                "Fn::GetAtt": [
+                  "ApiLambdaLambdaFunction",
+                  "Arn"
+                ]
+              },
+              "Action": "lambda:InvokeFunction",
+              "Principal": "apigateway.amazonaws.com",
+              "SourceArn": {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition"
+                    },
+                    ":execute-api:",
+                    {
+                      "Ref": "AWS::Region"
+                    },
+                    ":",
+                    {
+                      "Ref": "AWS::AccountId"
+                    },
+                    ":",
+                    {
+                      "Ref": "HttpApi"
+                    },
+                    "/*"
+                  ]
+                ]
+              }
+            }
+          },
+          "HttpApiIntegrationApiLambda": {
+            "Type": "AWS::ApiGatewayV2::Integration",
+            "Properties": {
+              "ApiId": {
+                "Ref": "HttpApi"
+              },
+              "IntegrationType": "AWS_PROXY",
+              "IntegrationUri": {
+                "$ref": "$[\"service\"][\"provider\"][\"compiledCloudFormationTemplate\"][\"Resources\"][\"ApiLambdaLambdaPermissionHttpApi\"][\"Properties\"][\"FunctionName\"]"
+              },
+              "PayloadFormatVersion": "2.0",
+              "TimeoutInMillis": 30000
+            }
+          },
+          "HttpApiRoutePostAppointments": {
+            "Type": "AWS::ApiGatewayV2::Route",
+            "Properties": {
+              "ApiId": {
+                "Ref": "HttpApi"
+              },
+              "RouteKey": "POST /appointments",
+              "Target": {
+                "Fn::Join": [
+                  "/",
+                  [
+                    "integrations",
+                    {
+                      "Ref": "HttpApiIntegrationApiLambda"
+                    }
+                  ]
+                ]
+              }
+            },
+            "DependsOn": "HttpApiIntegrationApiLambda"
+          },
+          "HttpApiRouteGetAppointmentsInsuredidVar": {
+            "Type": "AWS::ApiGatewayV2::Route",
+            "Properties": {
+              "ApiId": {
+                "Ref": "HttpApi"
+              },
+              "RouteKey": "GET /appointments/{insuredId}",
+              "Target": {
+                "Fn::Join": [
+                  "/",
+                  [
+                    "integrations",
+                    {
+                      "Ref": "HttpApiIntegrationApiLambda"
+                    }
+                  ]
+                ]
+              }
+            },
+            "DependsOn": "HttpApiIntegrationApiLambda"
+          },
+          "RimacAppointments": {
+            "Type": "AWS::DynamoDB::Table",
+            "Properties": {
+              "TableName": "RimacAppointmentsTable",
+              "AttributeDefinitions": [
+                {
+                  "AttributeName": "insuredId",
+                  "AttributeType": "S"
+                },
+                {
+                  "AttributeName": "id",
+                  "AttributeType": "S"
+                }
+              ],
+              "KeySchema": [
+                {
+                  "AttributeName": "insuredId",
+                  "KeyType": "HASH"
+                },
+                {
+                  "AttributeName": "id",
+                  "KeyType": "RANGE"
+                }
+              ],
+              "BillingMode": "PAY_PER_REQUEST"
+            }
+          },
+          "RimacTopicPE": {
+            "Type": "AWS::SNS::Topic",
+            "Properties": {
+              "TopicName": "RimacTopicPE"
+            }
+          },
+          "RimacTopicCL": {
+            "Type": "AWS::SNS::Topic",
+            "Properties": {
+              "TopicName": "RimacTopicCL"
+            }
+          },
+          "SqsPe": {
+            "Type": "AWS::SQS::Queue",
+            "Properties": {
+              "QueueName": "SQS_PE"
+            }
+          },
+          "SqsCl": {
+            "Type": "AWS::SQS::Queue",
+            "Properties": {
+              "QueueName": "SQS_CL"
+            }
+          },
+          "SqsConfirmation": {
+            "Type": "AWS::SQS::Queue",
+            "Properties": {
+              "QueueName": "SQS_CONFIRMATION"
+            }
+          },
+          "SnsSqsSubscriptionPE": {
+            "Type": "AWS::SNS::Subscription",
+            "Properties": {
+              "TopicArn": "arn:aws:sns:us-east-1:769511534829:RimacTopicPE",
+              "Protocol": "sqs",
+              "Endpoint": {
+                "Fn::GetAtt": [
+                  "SqsPe",
+                  "Arn"
+                ]
+              }
+            }
+          },
+          "SqsPePolicy": {
+            "Type": "AWS::SQS::QueuePolicy",
+            "Properties": {
+              "Queues": [
+                {
+                  "Ref": "SqsPe"
+                }
+              ],
+              "PolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                  {
+                    "Effect": "Allow",
+                    "Principal": {
+                      "Service": "sns.amazonaws.com"
+                    },
+                    "Action": "sqs:SendMessage",
+                    "Resource": {
+                      "Fn::GetAtt": [
+                        "SqsPe",
+                        "Arn"
+                      ]
+                    },
+                    "Condition": {
+                      "ArnEquals": {
+                        "aws:SourceArn": "arn:aws:sns:us-east-1:769511534829:RimacTopicPE"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "SnsSqsSubscriptionCL": {
+            "Type": "AWS::SNS::Subscription",
+            "Properties": {
+              "TopicArn": "arn:aws:sns:us-east-1:769511534829:RimacTopicCL",
+              "Protocol": "sqs",
+              "Endpoint": {
+                "Fn::GetAtt": [
+                  "SqsCl",
+                  "Arn"
+                ]
+              }
+            }
+          },
+          "SqsClPolicy": {
+            "Type": "AWS::SQS::QueuePolicy",
+            "Properties": {
+              "Queues": [
+                {
+                  "Ref": "SqsCl"
+                }
+              ],
+              "PolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                  {
+                    "Effect": "Allow",
+                    "Principal": {
+                      "Service": "sns.amazonaws.com"
+                    },
+                    "Action": "sqs:SendMessage",
+                    "Resource": {
+                      "Fn::GetAtt": [
+                        "SqsCl",
+                        "Arn"
+                      ]
+                    },
+                    "Condition": {
+                      "ArnEquals": {
+                        "aws:SourceArn": "arn:aws:sns:us-east-1:769511534829:RimacTopicCL"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "AppointmentProcessedRule": {
+            "Type": "AWS::Events::Rule",
+            "Properties": {
+              "Name": "appointment-processed-rule",
+              "EventBusName": "default",
+              "EventPattern": {
+                "source": [
+                  "appointment.pe",
+                  "appointment.cl"
+                ],
+                "detail-type": [
+                  "AppointmentProcessed"
+                ]
+              },
+              "Targets": [
+                {
+                  "Arn": {
+                    "Fn::GetAtt": [
+                      "SqsConfirmation",
+                      "Arn"
+                    ]
+                  },
+                  "Id": "SQS_CONFIRMATION_Target"
+                }
+              ]
+            }
+          },
+          "SqsConfirmationPolicy": {
+            "Type": "AWS::SQS::QueuePolicy",
+            "Properties": {
+              "Queues": [
+                {
+                  "Ref": "SqsConfirmation"
+                }
+              ],
+              "PolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                  {
+                    "Effect": "Allow",
+                    "Principal": {
+                      "Service": "events.amazonaws.com"
+                    },
+                    "Action": "sqs:SendMessage",
+                    "Resource": {
+                      "Fn::GetAtt": [
+                        "SqsConfirmation",
+                        "Arn"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "Outputs": {
+          "ServerlessDeploymentBucketName": {
+            "Value": {
+              "Ref": "ServerlessDeploymentBucket"
+            },
+            "Export": {
+              "Name": "sls-reto-rimac-dev-ServerlessDeploymentBucketName"
+            }
+          },
+          "ApiLambdaLambdaFunctionQualifiedArn": {
+            "Description": "Current Lambda function version",
+            "Value": {
+              "Ref": "ApiLambdaLambdaVersionfxT2JZhdTP4uyqfAuPSgTUdydsJYYF1cejcePWtcbsA"
+            },
+            "Export": {
+              "Name": "sls-reto-rimac-dev-ApiLambdaLambdaFunctionQualifiedArn"
+            }
+          },
+          "AppointmentPeLambdaFunctionQualifiedArn": {
+            "Description": "Current Lambda function version",
+            "Value": {
+              "Ref": "AppointmentPeLambdaVersionx48yfJHIQqOfIvIAHlLJwt8l61WCVgIpqsEDu8ZgH7A"
+            },
+            "Export": {
+              "Name": "sls-reto-rimac-dev-AppointmentPeLambdaFunctionQualifiedArn"
+            }
+          },
+          "AppointmentClLambdaFunctionQualifiedArn": {
+            "Description": "Current Lambda function version",
+            "Value": {
+              "Ref": "AppointmentClLambdaVersiont1xeDX4jaTmiLlXweQDzvLaxbeByaEdCRzSm6zew4"
+            },
+            "Export": {
+              "Name": "sls-reto-rimac-dev-AppointmentClLambdaFunctionQualifiedArn"
+            }
+          },
+          "AppointmentStatusUpdateLambdaFunctionQualifiedArn": {
+            "Description": "Current Lambda function version",
+            "Value": {
+              "Ref": "AppointmentStatusUpdateLambdaVersion9MCDeYh92Qsbp7KDCYCQm3aQMBs9RDBtgYrOO3RTAyk"
+            },
+            "Export": {
+              "Name": "sls-reto-rimac-dev-AppointmentStatusUpdateLambdaFunctionQualifiedArn"
+            }
+          },
+          "HttpApiId": {
+            "Description": "Id of the HTTP API",
+            "Value": {
+              "Ref": "HttpApi"
+            },
+            "Export": {
+              "Name": "sls-reto-rimac-dev-HttpApiId"
+            }
+          },
+          "HttpApiUrl": {
+            "Description": "URL of the HTTP API",
+            "Value": {
+              "Fn::Join": [
+                "",
+                [
+                  "https://",
+                  {
+                    "Ref": "HttpApi"
+                  },
+                  ".execute-api.",
+                  {
+                    "Ref": "AWS::Region"
+                  },
+                  ".",
+                  {
+                    "Ref": "AWS::URLSuffix"
+                  }
+                ]
+              ]
+            },
+            "Export": {
+              "Name": "sls-reto-rimac-dev-HttpApiUrl"
+            }
+          }
+        }
+      },
+      "coreCloudFormationTemplate": {
+        "AWSTemplateFormatVersion": "2010-09-09",
+        "Description": "The AWS CloudFormation template for this Serverless application",
+        "Resources": {
+          "ServerlessDeploymentBucket": {
+            "Type": "AWS::S3::Bucket",
+            "Properties": {
+              "BucketEncryption": {
+                "ServerSideEncryptionConfiguration": [
+                  {
+                    "ServerSideEncryptionByDefault": {
+                      "SSEAlgorithm": "AES256"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ServerlessDeploymentBucketPolicy": {
+            "Type": "AWS::S3::BucketPolicy",
+            "Properties": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket"
+              },
+              "PolicyDocument": {
+                "Statement": [
+                  {
+                    "Action": "s3:*",
+                    "Effect": "Deny",
+                    "Principal": "*",
+                    "Resource": [
+                      {
+                        "Fn::Join": [
+                          "",
+                          [
+                            "arn:",
+                            {
+                              "Ref": "AWS::Partition"
+                            },
+                            ":s3:::",
+                            {
+                              "Ref": "ServerlessDeploymentBucket"
+                            },
+                            "/*"
+                          ]
+                        ]
+                      },
+                      {
+                        "Fn::Join": [
+                          "",
+                          [
+                            "arn:",
+                            {
+                              "Ref": "AWS::Partition"
+                            },
+                            ":s3:::",
+                            {
+                              "Ref": "ServerlessDeploymentBucket"
+                            }
+                          ]
+                        ]
+                      }
+                    ],
+                    "Condition": {
+                      "Bool": {
+                        "aws:SecureTransport": false
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "Outputs": {
+          "ServerlessDeploymentBucketName": {
+            "Value": {
+              "Ref": "ServerlessDeploymentBucket"
+            }
+          }
+        }
+      },
+      "vpc": {}
+    },
+    "custom": {
+      "esbuild": {
+        "bundle": true,
+        "minify": false,
+        "target": "node18",
+        "platform": "node",
+        "sourcemap": true,
+        "keepNames": true,
+        "external": [
+          "@nestjs/microservices",
+          "@nestjs/websockets",
+          "class-validator",
+          "class-transformer"
+        ],
+        "define": {
+          "require.resolve": "undefined"
+        }
+      }
+    },
+    "plugins": [
+      "serverless-esbuild",
+      "serverless-offline"
+    ],
+    "pluginsData": {},
+    "functions": {
+      "apiLambda": {
+        "handler": "src/lambdas/api-lambda.handler",
+        "timeout": 15,
+        "memorySize": 256,
+        "events": [
+          {
+            "httpApi": {
+              "method": "POST",
+              "path": "/appointments"
+            },
+            "resolvedMethod": "POST",
+            "resolvedPath": "/appointments"
+          },
+          {
+            "httpApi": {
+              "method": "GET",
+              "path": "/appointments/{insuredId}"
+            },
+            "resolvedMethod": "GET",
+            "resolvedPath": "/appointments/{insuredId}"
+          }
+        ],
+        "name": "reto-rimac-dev-apiLambda",
+        "package": {},
+        "memory": 256,
+        "runtime": "nodejs18.x",
+        "vpc": {},
+        "versionLogicalId": "ApiLambdaLambdaVersionfxT2JZhdTP4uyqfAuPSgTUdydsJYYF1cejcePWtcbsA"
+      },
+      "appointmentPe": {
+        "handler": "src/lambdas/appointmentPe.handler",
+        "timeout": 15,
+        "memorySize": 256,
+        "events": [
+          {
+            "sqs": {
+              "arn": {
+                "$ref": "$[\"service\"][\"provider\"][\"compiledCloudFormationTemplate\"][\"Resources\"][\"IamRoleLambdaExecution\"][\"Properties\"][\"Policies\"][0][\"PolicyDocument\"][\"Statement\"][6][\"Resource\"][0]"
+              },
+              "batchSize": 5
+            }
+          }
+        ],
+        "name": "reto-rimac-dev-appointmentPe",
+        "package": {},
+        "memory": 256,
+        "runtime": "nodejs18.x",
+        "vpc": {},
+        "versionLogicalId": "AppointmentPeLambdaVersionx48yfJHIQqOfIvIAHlLJwt8l61WCVgIpqsEDu8ZgH7A"
+      },
+      "appointmentCl": {
+        "handler": "src/lambdas/appointmentCl.handler",
+        "timeout": 15,
+        "memorySize": 256,
+        "events": [
+          {
+            "sqs": {
+              "arn": {
+                "$ref": "$[\"service\"][\"provider\"][\"compiledCloudFormationTemplate\"][\"Resources\"][\"IamRoleLambdaExecution\"][\"Properties\"][\"Policies\"][0][\"PolicyDocument\"][\"Statement\"][6][\"Resource\"][1]"
+              },
+              "batchSize": 5
+            }
+          }
+        ],
+        "name": "reto-rimac-dev-appointmentCl",
+        "package": {},
+        "memory": 256,
+        "runtime": "nodejs18.x",
+        "vpc": {},
+        "versionLogicalId": "AppointmentClLambdaVersiont1xeDX4jaTmiLlXweQDzvLaxbeByaEdCRzSm6zew4"
+      },
+      "appointmentStatusUpdate": {
+        "handler": "src/lambdas/appointmentStatusUpdate.handler",
+        "timeout": 15,
+        "memorySize": 256,
+        "events": [
+          {
+            "sqs": {
+              "arn": {
+                "$ref": "$[\"service\"][\"provider\"][\"compiledCloudFormationTemplate\"][\"Resources\"][\"IamRoleLambdaExecution\"][\"Properties\"][\"Policies\"][0][\"PolicyDocument\"][\"Statement\"][6][\"Resource\"][2]"
+              },
+              "batchSize": 5
+            }
+          }
+        ],
+        "name": "reto-rimac-dev-appointmentStatusUpdate",
+        "package": {},
+        "memory": 256,
+        "runtime": "nodejs18.x",
+        "vpc": {},
+        "versionLogicalId": "AppointmentStatusUpdateLambdaVersion9MCDeYh92Qsbp7KDCYCQm3aQMBs9RDBtgYrOO3RTAyk"
+      }
+    },
+    "resources": {
+      "Resources": {
+        "RimacAppointments": {
+          "Type": "AWS::DynamoDB::Table",
+          "Properties": {
+            "TableName": "RimacAppointmentsTable",
+            "AttributeDefinitions": [
+              {
+                "AttributeName": "insuredId",
+                "AttributeType": "S"
+              },
+              {
+                "AttributeName": "id",
+                "AttributeType": "S"
+              }
+            ],
+            "KeySchema": [
+              {
+                "AttributeName": "insuredId",
+                "KeyType": "HASH"
+              },
+              {
+                "AttributeName": "id",
+                "KeyType": "RANGE"
+              }
+            ],
+            "BillingMode": "PAY_PER_REQUEST"
+          }
+        },
+        "RimacTopicPE": {
+          "Type": "AWS::SNS::Topic",
+          "Properties": {
+            "TopicName": "RimacTopicPE"
+          }
+        },
+        "RimacTopicCL": {
+          "Type": "AWS::SNS::Topic",
+          "Properties": {
+            "TopicName": "RimacTopicCL"
+          }
+        },
+        "SqsPe": {
+          "Type": "AWS::SQS::Queue",
+          "Properties": {
+            "QueueName": "SQS_PE"
+          }
+        },
+        "SqsCl": {
+          "Type": "AWS::SQS::Queue",
+          "Properties": {
+            "QueueName": "SQS_CL"
+          }
+        },
+        "SqsConfirmation": {
+          "Type": "AWS::SQS::Queue",
+          "Properties": {
+            "QueueName": "SQS_CONFIRMATION"
+          }
+        },
+        "SnsSqsSubscriptionPE": {
+          "Type": "AWS::SNS::Subscription",
+          "Properties": {
+            "TopicArn": "arn:aws:sns:us-east-1:769511534829:RimacTopicPE",
+            "Protocol": "sqs",
+            "Endpoint": {
+              "Fn::GetAtt": [
+                "SqsPe",
+                "Arn"
+              ]
+            }
+          }
+        },
+        "SqsPePolicy": {
+          "Type": "AWS::SQS::QueuePolicy",
+          "Properties": {
+            "Queues": [
+              {
+                "Ref": "SqsPe"
+              }
+            ],
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Principal": {
+                    "Service": "sns.amazonaws.com"
+                  },
+                  "Action": "sqs:SendMessage",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "SqsPe",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "ArnEquals": {
+                      "aws:SourceArn": "arn:aws:sns:us-east-1:769511534829:RimacTopicPE"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "SnsSqsSubscriptionCL": {
+          "Type": "AWS::SNS::Subscription",
+          "Properties": {
+            "TopicArn": "arn:aws:sns:us-east-1:769511534829:RimacTopicCL",
+            "Protocol": "sqs",
+            "Endpoint": {
+              "Fn::GetAtt": [
+                "SqsCl",
+                "Arn"
+              ]
+            }
+          }
+        },
+        "SqsClPolicy": {
+          "Type": "AWS::SQS::QueuePolicy",
+          "Properties": {
+            "Queues": [
+              {
+                "Ref": "SqsCl"
+              }
+            ],
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Principal": {
+                    "Service": "sns.amazonaws.com"
+                  },
+                  "Action": "sqs:SendMessage",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "SqsCl",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "ArnEquals": {
+                      "aws:SourceArn": "arn:aws:sns:us-east-1:769511534829:RimacTopicCL"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "AppointmentProcessedRule": {
+          "Type": "AWS::Events::Rule",
+          "Properties": {
+            "Name": "appointment-processed-rule",
+            "EventBusName": "default",
+            "EventPattern": {
+              "source": [
+                "appointment.pe",
+                "appointment.cl"
+              ],
+              "detail-type": [
+                "AppointmentProcessed"
+              ]
+            },
+            "Targets": [
+              {
+                "Arn": {
+                  "Fn::GetAtt": [
+                    "SqsConfirmation",
+                    "Arn"
+                  ]
+                },
+                "Id": "SQS_CONFIRMATION_Target"
+              }
+            ]
+          }
+        },
+        "SqsConfirmationPolicy": {
+          "Type": "AWS::SQS::QueuePolicy",
+          "Properties": {
+            "Queues": [
+              {
+                "Ref": "SqsConfirmation"
+              }
+            ],
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Principal": {
+                    "Service": "events.amazonaws.com"
+                  },
+                  "Action": "sqs:SendMessage",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "SqsConfirmation",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Outputs": {}
+    },
+    "configValidationMode": "warn",
+    "serviceFilename": "serverless.yml",
+    "initialServerlessConfig": {
+      "service": "reto-rimac",
+      "frameworkVersion": "3",
+      "plugins": {
+        "$ref": "$[\"service\"][\"plugins\"]"
+      },
+      "provider": {
+        "$ref": "$[\"service\"][\"provider\"]"
+      },
+      "functions": {
+        "$ref": "$[\"service\"][\"functions\"]"
+      },
+      "resources": {
+        "$ref": "$[\"service\"][\"resources\"]"
+      },
+      "custom": {
+        "$ref": "$[\"service\"][\"custom\"]"
+      }
+    },
+    "layers": {},
+    "isDashboardMonitoringPreconfigured": false
+  },
+  "package": {
+    "artifactDirectoryName": "serverless/reto-rimac/dev/1763071838163-2025-11-13T22:10:38.163Z",
+    "artifact": "reto-rimac.zip"
+  }
+}
